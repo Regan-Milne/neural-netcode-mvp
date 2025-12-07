@@ -4,33 +4,41 @@ Wraps server updates to simulate realistic network conditions.
 """
 
 import numpy as np
-from collections import deque
 
 
 class NetworkSimulator:
-    def __init__(self, base_latency=50, jitter=20, packet_loss=0.05, tick_rate=60):
+    def __init__(self, base_latency=50, jitter=20, packet_loss=0.05,
+                 reorder_probability=0.05, burst_mode=False, tick_rate=60):
         """
-        Initialize network simulator.
+        Initialize REALISTIC network simulator with advanced features.
 
         Args:
             base_latency: Base latency in milliseconds
             jitter: Latency variation in milliseconds
             packet_loss: Probability of packet loss (0-1)
+            reorder_probability: Probability of packet reordering (0-1)
+            burst_mode: Enable bursty packet arrival patterns
             tick_rate: Simulation tick rate (Hz)
         """
         self.base_latency = base_latency
         self.jitter = jitter
         self.packet_loss = packet_loss
+        self.reorder_probability = reorder_probability
+        self.burst_mode = burst_mode
         self.tick_rate = tick_rate
         self.dt = 1000.0 / tick_rate  # ms per tick
 
-        # Packet queue: (arrival_tick, data)
-        self.packet_queue = deque()
+        # Packet queue: (arrival_tick, send_tick, data)
+        self.packet_queue = []
         self.current_tick = 0
+
+        # Burst state
+        self.in_burst = False
+        self.burst_timer = 0
 
     def send_packet(self, data, tick):
         """
-        Send a packet through the simulated network.
+        Send a packet through the simulated network with REALISTIC conditions.
 
         Args:
             data: Packet data (position, velocity, etc.)
@@ -40,32 +48,65 @@ class NetworkSimulator:
         if np.random.random() < self.packet_loss:
             return  # Packet lost
 
-        # Calculate latency in ticks
+        # Calculate base latency with jitter
         latency_ms = self.base_latency + np.random.randn() * self.jitter
+
+        # Simulate burst mode (packets get delayed in bursts)
+        if self.burst_mode:
+            if self.in_burst:
+                # During burst: add extra delay
+                latency_ms += np.random.uniform(50, 150)
+                self.burst_timer -= 1
+                if self.burst_timer <= 0:
+                    self.in_burst = False
+            else:
+                # Randomly enter burst mode
+                if np.random.random() < 0.05:  # 5% chance per packet
+                    self.in_burst = True
+                    self.burst_timer = np.random.randint(5, 15)  # Burst lasts 5-15 packets
+
         latency_ms = max(0, latency_ms)  # No negative latency
         latency_ticks = int(latency_ms / self.dt)
 
+        # Simulate packet reordering
+        if np.random.random() < self.reorder_probability:
+            # Add extra random delay to cause reordering
+            latency_ticks += np.random.randint(1, 5)
+
         # Add to queue with arrival time
         arrival_tick = tick + latency_ticks
-        self.packet_queue.append((arrival_tick, data))
+        self.packet_queue.append((arrival_tick, tick, data))
 
     def receive_packets(self, current_tick):
         """
         Receive all packets that have arrived by current_tick.
+        Packets may arrive OUT OF ORDER (realistic!)
 
         Args:
             current_tick: Current simulation tick
 
         Returns:
-            List of received packet data
+            List of received packet data (potentially out of order!)
         """
         self.current_tick = current_tick
         received = []
 
-        # Check queue for arrived packets
-        while self.packet_queue and self.packet_queue[0][0] <= current_tick:
-            arrival_tick, data = self.packet_queue.popleft()
-            received.append(data)
+        # Find all packets that have arrived
+        arrived_packets = []
+        remaining_packets = []
+
+        for packet in self.packet_queue:
+            arrival_tick, send_tick, data = packet
+            if arrival_tick <= current_tick:
+                arrived_packets.append(data)
+            else:
+                remaining_packets.append(packet)
+
+        self.packet_queue = remaining_packets
+
+        # NOTE: Packets are NOT sorted by send time - they arrive in order of arrival_tick
+        # This means packets can be out of order if reordering occurred!
+        received = arrived_packets
 
         return received
 
@@ -80,22 +121,40 @@ class NetworkSimulator:
 
 
 class NetworkConditionPreset:
-    """Preset network conditions for testing."""
+    """Preset network conditions for testing with REALISTIC parameters."""
 
     @staticmethod
     def good():
-        """Good network: 30ms, low jitter, minimal loss."""
-        return NetworkSimulator(base_latency=30, jitter=5, packet_loss=0.01)
+        """Good network: moderate latency with some jitter and reordering."""
+        return NetworkSimulator(
+            base_latency=50,
+            jitter=15,
+            packet_loss=0.01,
+            reorder_probability=0.02,
+            burst_mode=False
+        )
 
     @staticmethod
     def average():
-        """Average network: 50ms, moderate jitter, some loss."""
-        return NetworkSimulator(base_latency=50, jitter=20, packet_loss=0.05)
+        """Average network: 120-200ms latency, ±50ms jitter, 1-5% loss, reordering, bursts."""
+        return NetworkSimulator(
+            base_latency=160,  # Middle of 120-200ms range
+            jitter=50,
+            packet_loss=0.03,  # 3% loss
+            reorder_probability=0.08,  # 8% reordering
+            burst_mode=True  # Enable bursty arrivals
+        )
 
     @staticmethod
     def poor():
-        """Poor network: 100ms, high jitter, significant loss."""
-        return NetworkSimulator(base_latency=100, jitter=40, packet_loss=0.10)
+        """Poor network: HIGH latency, extreme jitter, heavy loss."""
+        return NetworkSimulator(
+            base_latency=200,
+            jitter=80,
+            packet_loss=0.12,
+            reorder_probability=0.15,
+            burst_mode=True
+        )
 
     @staticmethod
     def terrible():

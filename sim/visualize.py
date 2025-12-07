@@ -4,31 +4,37 @@ Creates side-by-side plots showing prediction quality under various conditions.
 """
 
 import numpy as np
-import matplotlib.pyplot as plt
 import json
-from pathlib import Path
 from sim.network import NetworkConditionPreset
 from sim.client_baseline import BaselineClient
 from sim.client_nn import NeuralNetClient
 from sim.utils import calculate_error, print_error_stats
 
 
-def visualize_predictions(network_preset='average', max_ticks=1000):
+def visualize_predictions(network_preset='average', max_ticks=1000, render_prediction_offset_ms=125):
     """
     Visualize and compare baseline vs NN predictions.
+    PREDICTS AHEAD into the future by render_prediction_offset_ms.
 
     Args:
         network_preset: Network condition preset
         max_ticks: Maximum ticks to visualize
+        render_prediction_offset_ms: How far ahead to predict (100-150ms)
     """
     print(f"Visualizing predictions with {network_preset} network...")
+    print(f"Render prediction offset: {render_prediction_offset_ms}ms ahead")
 
     # Load server ground truth
     with open('data/raw/server_log.json', 'r') as f:
         server_data = json.load(f)
 
+    # Calculate prediction offset in ticks
+    tick_rate = server_data['tick_rate']
+    prediction_offset_ticks = int((render_prediction_offset_ms / 1000.0) * tick_rate)
+    print(f"Prediction offset: {prediction_offset_ticks} ticks")
+
     # Limit ticks for visualization
-    max_ticks = min(max_ticks, len(server_data['ticks']))
+    max_ticks = min(max_ticks, len(server_data['ticks']) - prediction_offset_ticks)
 
     # Create network simulator
     network = getattr(NetworkConditionPreset, network_preset)()
@@ -37,17 +43,16 @@ def visualize_predictions(network_preset='average', max_ticks=1000):
     baseline_client = BaselineClient(tick_rate=server_data['tick_rate'])
     nn_client = NeuralNetClient(tick_rate=server_data['tick_rate'])
 
-    # Simulate network transmission
-    ticks = server_data['ticks'][:max_ticks]
-    positions = [np.array(p) for p in server_data['positions'][:max_ticks]]
-    velocities = [np.array(v) for v in server_data['velocities'][:max_ticks]]
+    # Full dataset
+    all_positions = [np.array(p) for p in server_data['positions']]
+    all_velocities = [np.array(v) for v in server_data['velocities']]
 
     # Send server updates through network
-    for tick, pos, vel in zip(ticks, positions, velocities):
+    for tick in range(len(all_positions)):
         network.send_packet({
             'tick': tick,
-            'position': pos,
-            'velocity': vel
+            'position': all_positions[tick],
+            'velocity': all_velocities[tick]
         }, tick)
 
     # Collect predictions
@@ -67,13 +72,16 @@ def visualize_predictions(network_preset='average', max_ticks=1000):
                 packet['tick'], packet['position'], packet['velocity']
             )
 
-        # Make predictions
-        baseline_pred = baseline_client.predict_position(tick)
-        nn_pred = nn_client.predict_position(tick)
+        # Predict AHEAD into the future
+        future_tick = tick + prediction_offset_ticks
+
+        # Make predictions for the future tick
+        baseline_pred = baseline_client.predict_position(future_tick)
+        nn_pred = nn_client.predict_position(future_tick)
 
         baseline_predictions.append(baseline_pred)
         nn_predictions.append(nn_pred)
-        ground_truth_positions.append(positions[tick])
+        ground_truth_positions.append(all_positions[future_tick])
         prediction_ticks.append(tick)
 
     # Convert to numpy arrays
@@ -85,79 +93,66 @@ def visualize_predictions(network_preset='average', max_ticks=1000):
     baseline_errors = calculate_error(baseline_predictions, ground_truth_positions)
     nn_errors = calculate_error(nn_predictions, ground_truth_positions)
 
-    # Print statistics
-    print("\n" + "=" * 60)
-    print(f"COMPARISON: {network_preset.upper()} NETWORK")
-    print("=" * 60)
+    # Print comprehensive statistics
+    print("\n" + "=" * 70)
+    print(f"COMPARISON: {network_preset.upper()} NETWORK (125ms render prediction)")
+    print("=" * 70)
+
     print_error_stats("Baseline (Interpolation/Extrapolation)",
-                      baseline_predictions, ground_truth_positions)
+                      baseline_predictions, ground_truth_positions, server_data['dt'])
     print_error_stats("Neural Network",
-                      nn_predictions, ground_truth_positions)
+                      nn_predictions, ground_truth_positions, server_data['dt'])
 
-    # Create visualization
-    fig, axes = plt.subplots(2, 2, figsize=(15, 12))
-    fig.suptitle(f'Prediction Comparison: {network_preset.upper()} Network', fontsize=16)
+    # Calculate improvement percentages
+    print("\n" + "=" * 70)
+    print("IMPROVEMENT (NN vs Baseline)")
+    print("=" * 70)
 
-    # Plot 1: Trajectories
-    ax = axes[0, 0]
-    ax.plot(ground_truth_positions[:, 0], ground_truth_positions[:, 1],
-            'g-', label='Ground Truth', linewidth=2, alpha=0.7)
-    ax.plot(baseline_predictions[:, 0], baseline_predictions[:, 1],
-            'b--', label='Baseline', linewidth=1.5, alpha=0.6)
-    ax.plot(nn_predictions[:, 0], nn_predictions[:, 1],
-            'r--', label='Neural Network', linewidth=1.5, alpha=0.6)
-    ax.set_xlabel('X Position')
-    ax.set_ylabel('Y Position')
-    ax.set_title('Trajectory Comparison')
-    ax.legend()
-    ax.grid(True, alpha=0.3)
+    from sim.utils import calculate_mae, calculate_rmse, calculate_percentile_error, calculate_jerk
 
-    # Plot 2: Error over time
-    ax = axes[0, 1]
-    ax.plot(prediction_ticks, baseline_errors, 'b-', label='Baseline', alpha=0.7)
-    ax.plot(prediction_ticks, nn_errors, 'r-', label='Neural Network', alpha=0.7)
-    ax.set_xlabel('Tick')
-    ax.set_ylabel('Prediction Error')
-    ax.set_title('Prediction Error Over Time')
-    ax.legend()
-    ax.grid(True, alpha=0.3)
+    baseline_mae = calculate_mae(baseline_predictions, ground_truth_positions)
+    nn_mae = calculate_mae(nn_predictions, ground_truth_positions)
+    mae_improvement = ((baseline_mae - nn_mae) / baseline_mae) * 100
 
-    # Plot 3: Error distribution
-    ax = axes[1, 0]
-    bins = np.linspace(0, max(baseline_errors.max(), nn_errors.max()), 50)
-    ax.hist(baseline_errors, bins=bins, alpha=0.5, label='Baseline', color='blue')
-    ax.hist(nn_errors, bins=bins, alpha=0.5, label='Neural Network', color='red')
-    ax.set_xlabel('Prediction Error')
-    ax.set_ylabel('Frequency')
-    ax.set_title('Error Distribution')
-    ax.legend()
-    ax.grid(True, alpha=0.3)
+    baseline_rmse = calculate_rmse(baseline_predictions, ground_truth_positions)
+    nn_rmse = calculate_rmse(nn_predictions, ground_truth_positions)
+    rmse_improvement = ((baseline_rmse - nn_rmse) / baseline_rmse) * 100
 
-    # Plot 4: X and Y positions over time
-    ax = axes[1, 1]
-    time_window = slice(0, min(500, len(prediction_ticks)))
-    ax.plot(prediction_ticks[time_window], ground_truth_positions[time_window, 0],
-            'g-', label='GT X', linewidth=2, alpha=0.7)
-    ax.plot(prediction_ticks[time_window], baseline_predictions[time_window, 0],
-            'b--', label='Baseline X', linewidth=1.5, alpha=0.6)
-    ax.plot(prediction_ticks[time_window], nn_predictions[time_window, 0],
-            'r--', label='NN X', linewidth=1.5, alpha=0.6)
-    ax.set_xlabel('Tick')
-    ax.set_ylabel('X Position')
-    ax.set_title('X Position Over Time (First 500 ticks)')
-    ax.legend()
-    ax.grid(True, alpha=0.3)
+    baseline_p95 = calculate_percentile_error(baseline_predictions, ground_truth_positions, 95)
+    nn_p95 = calculate_percentile_error(nn_predictions, ground_truth_positions, 95)
+    p95_improvement = ((baseline_p95 - nn_p95) / baseline_p95) * 100
 
-    plt.tight_layout()
+    baseline_jerk = calculate_jerk(baseline_predictions, server_data['dt'])
+    nn_jerk = calculate_jerk(nn_predictions, server_data['dt'])
+    jerk_improvement = ((baseline_jerk - nn_jerk) / baseline_jerk) * 100
 
-    # Save figure
-    output_dir = Path('data/visualizations')
-    output_dir.mkdir(parents=True, exist_ok=True)
-    output_path = output_dir / f'comparison_{network_preset}.png'
-    plt.savefig(output_path, dpi=150)
-    print(f"\nVisualization saved to {output_path}")
+    print(f"MAE:  {mae_improvement:+7.2f}% {'better' if mae_improvement > 0 else 'worse'}")
+    print(f"RMSE: {rmse_improvement:+7.2f}% {'better' if rmse_improvement > 0 else 'worse'}")
+    print(f"P95:  {p95_improvement:+7.2f}% {'better' if p95_improvement > 0 else 'worse'}")
+    print(f"Jerk: {jerk_improvement:+7.2f}% {'smoother' if jerk_improvement > 0 else 'rougher'}")
 
-    plt.show()
+    # Additional detailed metrics
+    print("\n" + "=" * 70)
+    print("DETAILED ANALYSIS")
+    print("=" * 70)
+    print(f"Total predictions: {len(baseline_predictions)}")
+    print(f"Baseline errors > 1.0: {np.sum(baseline_errors > 1.0)} ({np.sum(baseline_errors > 1.0)/len(baseline_errors)*100:.1f}%)")
+    print(f"NN errors > 1.0:       {np.sum(nn_errors > 1.0)} ({np.sum(nn_errors > 1.0)/len(nn_errors)*100:.1f}%)")
+    print(f"Max baseline error: {baseline_errors.max():.4f}")
+    print(f"Max NN error:       {nn_errors.max():.4f}")
+    print(f"Median baseline error: {np.median(baseline_errors):.4f}")
+    print(f"Median NN error:       {np.median(nn_errors):.4f}")
+
+    print("\n" + "=" * 70)
+    print("RESULTS SUMMARY")
+    print("=" * 70)
+    if mae_improvement > 5:
+        print("[SUCCESS] Neural network significantly outperforms baseline!")
+    elif mae_improvement > 0:
+        print("[GOOD] Neural network shows improvement over baseline")
+    else:
+        print("[NEEDS WORK] Baseline still outperforms neural network")
+    print("=" * 70)
 
 
 def visualize_all_conditions():

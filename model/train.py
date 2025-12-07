@@ -122,7 +122,7 @@ class Trainer:
                     'train_loss': train_loss,
                     'val_loss': val_loss,
                 }, checkpoint_path)
-                print(f"  → Saved best model (val_loss: {val_loss:.6f})")
+                print(f"  > Saved best model (val_loss: {val_loss:.6f})")
 
         print(f"\nTraining complete!")
         print(f"Best validation loss: {best_val_loss:.6f}")

@@ -80,28 +80,39 @@ class NeuralNetClient:
         # Time since last update
         delta_ticks = current_tick - latest['tick']
 
-        # Latest position and velocity
+        # Latest position (NO SERVER VELOCITY - that's cheating!)
         pos = latest['position']
-        vel = latest['velocity']
 
-        # Historical positions (last 5 updates)
+        # Estimate velocity from position history (realistic!)
+        if len(updates) >= 2:
+            prev_pos = updates[-2]['position']
+            prev_tick = updates[-2]['tick']
+            tick_delta = latest['tick'] - prev_tick
+            if tick_delta > 0:
+                estimated_vel = (pos - prev_pos) / (tick_delta * self.dt)
+            else:
+                estimated_vel = np.array([0.0, 0.0])
+        else:
+            estimated_vel = np.array([0.0, 0.0])
+
+        # Historical positions (last 5 updates) - NO VELOCITIES
         history_len = 5
         history_pos = []
-        history_vel = []
+        history_ticks = []
 
         for i in range(history_len):
             idx = -(i+1)
             if abs(idx) <= len(updates):
                 history_pos.extend(updates[idx]['position'])
-                history_vel.extend(updates[idx]['velocity'])
+                history_ticks.append(updates[idx]['tick'])
             else:
                 history_pos.extend([0.0, 0.0])
-                history_vel.extend([0.0, 0.0])
+                history_ticks.append(0)
 
-        # Combine features
-        features = [delta_ticks, pos[0], pos[1], vel[0], vel[1]]
+        # Combine features: [delta_t, pos, estimated_vel, history_pos, history_ticks]
+        features = [delta_ticks, pos[0], pos[1], estimated_vel[0], estimated_vel[1]]
         features.extend(history_pos)
-        features.extend(history_vel)
+        features.extend(history_ticks)
 
         return np.array(features, dtype=np.float32)
 

@@ -40,30 +40,91 @@ class ServerSimulation:
 
     def generate_input(self, tick):
         """
-        Generate simulated player input (WASD movement).
-        Creates realistic movement patterns.
+        Generate REALISTIC player input with:
+        - Acceleration/deceleration phases
+        - Random turn noise
+        - Zig-zag segments
+        - Stop-and-go sequences
+        - Small jitter to velocity vector
         """
         t = tick * self.dt
 
-        # Create varied movement patterns
-        if t < 10:
-            # Forward movement
-            return np.array([1.0, 0.0])
+        # Base movement pattern
+        base_input = np.array([0.0, 0.0])
+
+        # 1. Varied movement phases
+        if t < 8:
+            # Gradual acceleration (realistic start)
+            accel_factor = min(1.0, t / 3.0)
+            base_input = np.array([accel_factor, 0.0])
+
+        elif t < 12:
+            # Sharp turn with deceleration
+            turn_progress = (t - 8) / 4.0
+            base_input = np.array([
+                np.cos(turn_progress * np.pi),
+                np.sin(turn_progress * np.pi)
+            ]) * (1.0 - turn_progress * 0.4)  # Slow down during turn
+
         elif t < 20:
-            # Circular movement
-            angle = (t - 10) * 0.5
-            return np.array([np.cos(angle), np.sin(angle)])
-        elif t < 30:
-            # Strafing
-            return np.array([0.0, np.sin(t * 2)])
-        elif t < 40:
-            # Random direction changes
-            if tick % 30 == 0:
-                return np.random.randn(2)
-            return self.input_log[-1] if self.input_log else np.array([0.0, 0.0])
+            # Zig-zag pattern (rapid direction changes)
+            if int(t * 4) % 2 == 0:
+                base_input = np.array([1.0, 0.8])
+            else:
+                base_input = np.array([1.0, -0.8])
+
+        elif t < 26:
+            # Stop-and-go (unpredictable momentum)
+            phase = int((t - 20) * 3) % 4
+            if phase == 0:
+                base_input = np.array([1.0, 0.0])  # Go
+            elif phase == 1:
+                base_input = np.array([0.0, 0.0])  # Stop
+            elif phase == 2:
+                base_input = np.array([0.5, 1.0])  # Different direction
+            else:
+                base_input = np.array([0.0, 0.0])  # Stop again
+
+        elif t < 35:
+            # Spiral with varying speed
+            angle = (t - 26) * 1.5
+            speed_var = 0.7 + 0.3 * np.sin((t - 26) * 2.0)
+            base_input = np.array([np.cos(angle), np.sin(angle)]) * speed_var
+
+        elif t < 45:
+            # Random bursts (simulates combat movement)
+            if tick % 20 == 0:
+                # New random direction
+                angle = np.random.random() * 2 * np.pi
+                magnitude = 0.5 + np.random.random() * 0.5
+                base_input = np.array([np.cos(angle), np.sin(angle)]) * magnitude
+            else:
+                # Hold previous input with decay
+                if self.input_log:
+                    base_input = self.input_log[-1] * 0.95
+                else:
+                    base_input = np.array([0.0, 0.0])
+
         else:
-            # Zigzag pattern
-            return np.array([1.0, np.sin(t * 4)])
+            # Complex unpredictable mix
+            wobble_x = np.sin(t * 2.5) * 0.4
+            wobble_y = np.cos(t * 3.2) * 0.4
+            base_angle = t * 0.4
+            base_input = np.array([
+                np.cos(base_angle) + wobble_x,
+                np.sin(base_angle) + wobble_y
+            ])
+
+        # 2. Add random turn noise (realistic human input jitter)
+        turn_noise = np.random.randn(2) * 0.15
+
+        # 3. Add small jitter to velocity vector (simulates micro-adjustments)
+        velocity_jitter = np.random.randn(2) * 0.08
+
+        # Combine all
+        final_input = base_input + turn_noise + velocity_jitter
+
+        return final_input
 
     def update_physics(self, input_vector):
         """

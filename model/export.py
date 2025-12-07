@@ -73,7 +73,7 @@ def export_model_weights(checkpoint_path='model/checkpoints/best_model.pth',
     # Get file size
     file_size = Path(output_path).stat().st_size
 
-    print(f"✓ Exported weights to {output_path}")
+    print(f"[OK] Exported weights to {output_path}")
     print(f"  File size: {file_size / 1024:.2f} KB")
     print(f"  Architecture: {weights['metadata']['layers']}")
 
@@ -81,7 +81,7 @@ def export_model_weights(checkpoint_path='model/checkpoints/best_model.pth',
     with open(output_path, 'r') as f:
         loaded = json.load(f)
 
-    print(f"✓ Verified: Successfully loaded exported weights")
+    print(f"[OK] Verified: Successfully loaded exported weights")
 
     return output_path
 
@@ -132,7 +132,7 @@ def verify_export(weights_path='model/weights.json'):
     print(f"  Output shape: {output.shape}")
     print(f"  Sample output: {output}")
 
-    print("✓ Verification successful!")
+    print("[OK] Verification successful!")
 
 
 if __name__ == "__main__":
