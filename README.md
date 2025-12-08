@@ -91,7 +91,32 @@ python -m model.export --input-dim 20
 
 # Evaluate predictions
 python -m sim.visualize average
+
+# Live visual demo (requires trained model)
+python -m sim.live_demo --network-preset average
 ```
+
+## Live Visual Demo
+
+Watch the predictor in action with a real-time visual comparison:
+
+```bash
+python -m sim.live_demo --network-preset average
+```
+
+**Controls:**
+- `1` - Switch to good network (50ms latency)
+- `2` - Switch to average network (160ms latency, jitter, loss)
+- `3` - Switch to poor network (250ms latency, heavy loss)
+- `Q` - Quit
+
+**Visual indicators:**
+- **Green circle** - Server ground truth position
+- **Blue circle** - Baseline prediction (constant-velocity)
+- **Red circle** - Neural network prediction
+- **Lines** - Show prediction error magnitude
+
+The demo runs at 60Hz and shows predictions 125ms ahead (realistic render offset). Switch between network presets in real-time to see how each predictor handles different conditions.
 
 ## Training for Robustness
 
