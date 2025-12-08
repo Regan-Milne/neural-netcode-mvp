@@ -1,5 +1,17 @@
 # Neural Netcode: Robust Position Prediction for Multiplayer Games
 
+## What This Project Is
+
+- **A learned replacement for the dead-reckoning prediction function** inside client-side netcode
+- Given delayed/jittered snapshots, predicts "where should I draw this entity now?"
+- Drop-in component that swaps out constant-velocity extrapolation with a neural predictor
+
+## What This Project Is NOT
+
+- **Not a full multiplayer netcode stack** (server authority, rollback, reconciliation remain unchanged)
+- **Not replacing deterministic simulation** or lag compensation
+- **Only replaces the prediction step**: "given delayed snapshots, where should I render this?"
+
 ## Problem Statement
 
 Multiplayer game developers struggle with **client-side prediction** (dead reckoning) under real-world network conditions. Traditional approaches rely on fragile, hand-coded heuristics:
@@ -15,6 +27,20 @@ Multiplayer game developers struggle with **client-side prediction** (dead recko
 
 This project replaces fragile prediction heuristics with a **robustness-focused neural network** trained explicitly to minimize catastrophic errors under challenging network conditions.
 
+### MVP Goal
+
+Demonstrate that a tiny neural network can **reduce large prediction errors** (P95, max, catastrophic rate) compared to a classical constant-velocity extrapolation baseline under realistic latency/jitter/packet loss.
+
+**Key objectives:**
+- **Lower catastrophic error rate** (errors > 1.5 units that cause visible teleportation)
+- **Better P95 and maximum errors** — fewer "feels bad" moments for players
+- **Robust to network chaos**: handles realistic latency, jitter, packet loss, reordering
+
+**Explicit non-goals:**
+- Not optimizing for average-case smoothness (MAE, jerk) — accept these may be worse
+- Smoothness is a post-processing problem (client-side smoothing/interpolation)
+- Focus is on avoiding catastrophic failures, not minimizing average error
+
 ### Key Design Principle
 
 Unlike typical ML projects that optimize for average-case metrics (MAE, RMSE), this predictor optimizes for **worst-case robustness**:
@@ -24,7 +50,7 @@ Unlike typical ML projects that optimize for average-case metrics (MAE, RMSE), t
 - **Handles realistic network chaos**: 160ms latency, ±50ms jitter, 3% packet loss, 8% reordering
 - **Learns non-linear patterns**: No hand-coded rules for acceleration, turning, or complex movement
 
-**Trade-off**: Slightly higher average error and less smoothness in exchange for eliminating worst-case failures that break immersion.
+**Trade-off**: Higher average error (MAE) and rougher predictions (jerk) in exchange for eliminating worst-case failures that break immersion.
 
 ### Business Value
 
@@ -33,6 +59,17 @@ Unlike typical ML projects that optimize for average-case metrics (MAE, RMSE), t
 - **Drop-in component** for game engines — lightweight inference (~5KB model)
 - **Better under real conditions** — robust to packet loss, jitter, and variable latency
 - **Fewer netcode bugs** — data-driven approach handles patterns you didn't anticipate
+
+## Baseline Predictor (What "Classical Netcode" Means Here)
+
+The baseline is **constant-velocity extrapolation** from the last two snapshots — the same core logic used by many game engines (Unity, Unreal, Source):
+
+- **Same inputs as the NN**: delayed, jittered, lossy packets (no cheating)
+- **Same prediction horizon**: 125ms ahead (≈7 ticks at 60Hz)
+- **Standard dead-reckoning**: assumes entity continues at last known velocity
+- **Fair comparison**: both approaches work with identical information
+
+This is the industry-standard approach that the NN is trying to improve upon for catastrophic error reduction.
 
 ## Quick Start
 
@@ -87,14 +124,39 @@ Train with heavy-tail loss (robustness-focused):
 python -m model.train --epochs 150 --use-heavy-tail-loss --p95-tau 1.0 --p95-alpha 4.0
 ```
 
-## Results
+## Current Results (Synthetic Movement + Network Sim)
+
+**Test Setup:**
+- **Prediction horizon**: 125ms ahead (≈7 ticks at 60Hz)
+- **Network conditions**: 160ms base latency, ±50ms jitter, 3% packet loss, 8% reordering
+- **Comparison**: NN vs constant-velocity baseline under identical network simulation
+- **Movement**: Synthetic FPS-like physics (circular + linear paths with acceleration)
+
+**Results Summary:**
+
+| Metric                  | Baseline | Neural Network | Change      |
+|-------------------------|----------|----------------|-------------|
+| **MAE** (avg error)     | 0.294    | 0.395          | +34% worse  |
+| **RMSE**                | 0.437    | 0.466          | +7% worse   |
+| **P95** (95th %ile)     | 0.991    | 0.909          | **-8% better**  |
+| **Max error**           | 2.094    | 1.786          | **-15% better** |
+| **Jerk** (smoothness)   | 0.061    | 0.124          | +103% rougher |
+| **Catastrophic rate** (> 1.5) | 1.5% | 1.6%      | +0.1pp worse |
+
+**Interpretation:**
+- NN trades average smoothness for fewer big misses
+- Lower P95 and max errors = fewer visible teleportation/rubber-banding moments
+- Higher MAE/jerk is acceptable for dead-reckoning (client-side smoothing handles this)
+- This is exactly the intended robustness trade-off
+
+See [EXPERIMENTS.md](EXPERIMENTS.md) for detailed metrics including regime-stratified analysis.
 
 ### Key Findings
 
 **Neural Network Strengths:**
-- **Better P95 errors**: ~8-28% improvement over baseline
-- **Lower maximum errors**: 1.79 vs 2.09 (14% reduction) — avoids worst-case teleportation
-- **Lower catastrophic rate** in low/medium latency regimes (~50% reduction in low-latency scenarios)
+- **Better P95 errors**: ~8% improvement over baseline
+- **Lower maximum errors**: 1.79 vs 2.09 (15% reduction) — avoids worst-case teleportation
+- **Lower catastrophic rate** in low-latency scenarios (~50% reduction when latency < 120ms)
 
 **Neural Network Weaknesses:**
 - **Higher average error (MAE)**: Focus on worst-case means sacrificing typical accuracy (~34% worse MAE)
@@ -231,11 +293,27 @@ def predict_position(features):
 
 ## Next Steps
 
-- Test with more movement patterns (strafing, jumping, crouching)
-- Tune `tau` and `alpha` for your game's "feels bad" threshold
-- Optimize for mobile/console deployment
-- Add support for 3D movement
+### Immediate Priorities
+
+1. **Real human movement data**
+   - Build pygame/Unity trajectory recorder for mouse + WASD logging
+   - Collect real human gameplay trajectories (not synthetic physics)
+   - Re-train model on human data using same network simulation
+   - Validate that robustness improvements hold with realistic movement
+
+2. **Live visual validation**
+   - Integrate into minimal Unity scene for side-by-side visual comparison
+   - Qualitative assessment: does the NN "feel" better to humans?
+   - A/B testing with real players under poor network conditions
+
+### Future Work
+
+- Test with more movement patterns (strafing, jumping, crouching, sprinting)
+- Tune `tau` and `alpha` for different game genres' "feels bad" thresholds
+- Optimize for mobile/console deployment (quantization, SIMD)
+- Add support for 3D movement (vertical velocity, jumping arcs)
 - Benchmark inference performance on target platforms
+- Explore online learning / adaptation to individual player styles
 
 ## Documentation
 
