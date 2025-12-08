@@ -12,7 +12,8 @@ from model.model import create_model
 def export_model_weights(checkpoint_path='model/checkpoints/best_model.pth',
                          output_path='model/weights.json',
                          input_dim=32,
-                         hidden=64):
+                         hidden=64,
+                         dropout=0.0):
     """
     Export model weights to JSON format.
 
@@ -21,11 +22,12 @@ def export_model_weights(checkpoint_path='model/checkpoints/best_model.pth',
         output_path: Path to save exported weights
         input_dim: Input dimension
         hidden: Hidden layer size
+        dropout: Dropout probability used during training
     """
     print(f"Exporting model weights from {checkpoint_path}...")
 
-    # Load model
-    model = create_model(input_dim=input_dim, hidden=hidden)
+    # Load model (dropout doesn't affect inference, but need correct architecture)
+    model = create_model(input_dim=input_dim, hidden=hidden, dropout=dropout)
 
     if Path(checkpoint_path).exists():
         checkpoint = torch.load(checkpoint_path, map_location='cpu')
@@ -43,17 +45,23 @@ def export_model_weights(checkpoint_path='model/checkpoints/best_model.pth',
     # Convert to JSON-serializable format
     weights = {}
 
-    # Layer 1: Linear(input_dim, hidden)
+    # Layer 1: First Linear layer (always net.0)
     weights['layer1_weight'] = state_dict['net.0.weight'].numpy().tolist()
     weights['layer1_bias'] = state_dict['net.0.bias'].numpy().tolist()
 
-    # Layer 2: Linear(hidden, hidden)
-    weights['layer2_weight'] = state_dict['net.2.weight'].numpy().tolist()
-    weights['layer2_bias'] = state_dict['net.2.bias'].numpy().tolist()
+    # Layer 2: Second Linear layer (could be net.2 or net.3 depending on dropout)
+    layer2_idx = 3 if dropout > 0 else 2
+    weights['layer2_weight'] = state_dict[f'net.{layer2_idx}.weight'].numpy().tolist()
+    weights['layer2_bias'] = state_dict[f'net.{layer2_idx}.bias'].numpy().tolist()
 
-    # Layer 3: Linear(hidden, output_dim)
-    weights['layer3_weight'] = state_dict['net.4.weight'].numpy().tolist()
-    weights['layer3_bias'] = state_dict['net.4.bias'].numpy().tolist()
+    # Layer 3: Output Linear layer (could be net.4, net.5, or net.6 depending on dropout)
+    if dropout > 0:
+        layer3_idx = 6  # net.0(Linear), net.1(ReLU), net.2(Dropout), net.3(Linear), net.4(ReLU), net.5(Dropout), net.6(Linear)
+    else:
+        layer3_idx = 4  # net.0(Linear), net.1(ReLU), net.2(Linear), net.3(ReLU), net.4(Linear)
+
+    weights['layer3_weight'] = state_dict[f'net.{layer3_idx}.weight'].numpy().tolist()
+    weights['layer3_bias'] = state_dict[f'net.{layer3_idx}.bias'].numpy().tolist()
 
     # Add metadata
     weights['metadata'] = {
@@ -149,6 +157,8 @@ if __name__ == "__main__":
                         help='Input dimension')
     parser.add_argument('--hidden', type=int, default=64,
                         help='Hidden layer size')
+    parser.add_argument('--dropout', type=float, default=0.0,
+                        help='Dropout probability used during training')
     parser.add_argument('--verify', action='store_true',
                         help='Verify exported weights')
 
@@ -158,7 +168,8 @@ if __name__ == "__main__":
         checkpoint_path=args.checkpoint,
         output_path=args.output,
         input_dim=args.input_dim,
-        hidden=args.hidden
+        hidden=args.hidden,
+        dropout=args.dropout
     )
 
     if args.verify:

@@ -207,9 +207,12 @@ class ServerSimulation:
 
 def main():
     """Run server simulation and save logs."""
-    sim = ServerSimulation(tick_rate=60, duration=60)
+    import sys
+    duration = int(sys.argv[1]) if len(sys.argv) > 1 else 60
+    sim = ServerSimulation(tick_rate=60, duration=duration)
     sim.run()
     sim.save_logs()
+    print(f"Total samples: {sim.total_ticks}")
 
 
 if __name__ == "__main__":

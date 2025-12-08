@@ -8,7 +8,7 @@ import torch.nn as nn
 
 
 class PositionPredictionNet(nn.Module):
-    def __init__(self, input_dim=32, hidden=64, output_dim=2):
+    def __init__(self, input_dim=32, hidden=64, output_dim=2, dropout=0.0):
         """
         Lightweight MLP for position prediction.
 
@@ -16,16 +16,29 @@ class PositionPredictionNet(nn.Module):
             input_dim: Input feature dimension
             hidden: Hidden layer size
             output_dim: Output dimension (2 for x, y position)
+            dropout: Dropout probability (0.0 = no dropout, 0.1-0.3 recommended)
         """
         super().__init__()
 
-        self.net = nn.Sequential(
+        layers = [
             nn.Linear(input_dim, hidden),
             nn.ReLU(),
+        ]
+
+        if dropout > 0:
+            layers.append(nn.Dropout(dropout))
+
+        layers.extend([
             nn.Linear(hidden, hidden),
             nn.ReLU(),
-            nn.Linear(hidden, output_dim)
-        )
+        ])
+
+        if dropout > 0:
+            layers.append(nn.Dropout(dropout))
+
+        layers.append(nn.Linear(hidden, output_dim))
+
+        self.net = nn.Sequential(*layers)
 
         # Initialize weights
         self._initialize_weights()
@@ -50,18 +63,19 @@ class PositionPredictionNet(nn.Module):
         return self.net(x)
 
 
-def create_model(input_dim=32, hidden=64):
+def create_model(input_dim=32, hidden=64, dropout=0.0):
     """
     Create and return a new model instance.
 
     Args:
         input_dim: Input feature dimension
         hidden: Hidden layer size
+        dropout: Dropout probability (0.0 = no dropout)
 
     Returns:
         PositionPredictionNet instance
     """
-    model = PositionPredictionNet(input_dim=input_dim, hidden=hidden, output_dim=2)
+    model = PositionPredictionNet(input_dim=input_dim, hidden=hidden, output_dim=2, dropout=dropout)
     return model
 
 

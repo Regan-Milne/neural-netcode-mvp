@@ -55,15 +55,17 @@ def visualize_predictions(network_preset='average', max_ticks=1000, render_predi
             'velocity': all_velocities[tick]
         }, tick)
 
-    # Collect predictions
+    # Collect predictions with latency tracking
     baseline_predictions = []
     nn_predictions = []
     ground_truth_positions = []
     prediction_ticks = []
+    latencies = []  # Track latency for each prediction
 
     for tick in range(max_ticks):
-        # Receive packets
+        # Receive packets and track most recent latency
         packets = network.receive_packets(tick)
+        current_latency = None
         for packet in packets:
             baseline_client.receive_update(
                 packet['tick'], packet['position'], packet['velocity']
@@ -71,6 +73,9 @@ def visualize_predictions(network_preset='average', max_ticks=1000, render_predi
             nn_client.receive_update(
                 packet['tick'], packet['position'], packet['velocity']
             )
+            # Calculate latency: arrival_tick - send_tick
+            packet_latency = (tick - packet['tick']) * server_data['dt'] * 1000  # ms
+            current_latency = packet_latency
 
         # Predict AHEAD into the future
         future_tick = tick + prediction_offset_ticks
@@ -83,6 +88,7 @@ def visualize_predictions(network_preset='average', max_ticks=1000, render_predi
         nn_predictions.append(nn_pred)
         ground_truth_positions.append(all_positions[future_tick])
         prediction_ticks.append(tick)
+        latencies.append(current_latency if current_latency is not None else 0)
 
     # Convert to numpy arrays
     baseline_predictions = np.array(baseline_predictions)
@@ -131,6 +137,13 @@ def visualize_predictions(network_preset='average', max_ticks=1000, render_predi
     print(f"P95:  {p95_improvement:+7.2f}% {'better' if p95_improvement > 0 else 'worse'}")
     print(f"Jerk: {jerk_improvement:+7.2f}% {'smoother' if jerk_improvement > 0 else 'rougher'}")
 
+    # Catastrophic error metrics
+    cat_thresh = 1.5  # Catastrophic error threshold
+    baseline_catastrophic = np.sum(baseline_errors > cat_thresh)
+    nn_catastrophic = np.sum(nn_errors > cat_thresh)
+    baseline_cat_rate = baseline_catastrophic / len(baseline_errors) * 100
+    nn_cat_rate = nn_catastrophic / len(nn_errors) * 100
+
     # Additional detailed metrics
     print("\n" + "=" * 70)
     print("DETAILED ANALYSIS")
@@ -138,10 +151,62 @@ def visualize_predictions(network_preset='average', max_ticks=1000, render_predi
     print(f"Total predictions: {len(baseline_predictions)}")
     print(f"Baseline errors > 1.0: {np.sum(baseline_errors > 1.0)} ({np.sum(baseline_errors > 1.0)/len(baseline_errors)*100:.1f}%)")
     print(f"NN errors > 1.0:       {np.sum(nn_errors > 1.0)} ({np.sum(nn_errors > 1.0)/len(nn_errors)*100:.1f}%)")
-    print(f"Max baseline error: {baseline_errors.max():.4f}")
+    print(f"\nCatastrophic errors (> {cat_thresh}):")
+    print(f"Baseline: {baseline_catastrophic} ({baseline_cat_rate:.1f}%)")
+    print(f"NN:       {nn_catastrophic} ({nn_cat_rate:.1f}%)")
+    print(f"\nMax baseline error: {baseline_errors.max():.4f}")
     print(f"Max NN error:       {nn_errors.max():.4f}")
     print(f"Median baseline error: {np.median(baseline_errors):.4f}")
     print(f"Median NN error:       {np.median(nn_errors):.4f}")
+
+    # Regime-stratified robustness report
+    print("\n" + "=" * 70)
+    print("REGIME-STRATIFIED ANALYSIS")
+    print("=" * 70)
+
+    latencies_array = np.array(latencies)
+
+    # Define latency regimes
+    regimes = [
+        ("Low", 0, 120),
+        ("Med", 120, 180),
+        ("High", 180, float('inf'))
+    ]
+
+    print(f"{'Model':<12} {'Regime':<8} {'RMSE':<8} {'P95':<8} {'Max':<8} {'Cat%':<8}")
+    print("-" * 70)
+
+    for regime_name, lat_min, lat_max in regimes:
+        # Select samples in this latency regime
+        regime_mask = (latencies_array >= lat_min) & (latencies_array < lat_max)
+        n_samples = np.sum(regime_mask)
+
+        if n_samples > 0:
+            regime_baseline_preds = baseline_predictions[regime_mask]
+            regime_nn_preds = nn_predictions[regime_mask]
+            regime_ground_truth = ground_truth_positions[regime_mask]
+
+            # Calculate metrics for baseline
+            baseline_regime_errors = calculate_error(regime_baseline_preds, regime_ground_truth)
+            baseline_regime_rmse = calculate_rmse(regime_baseline_preds, regime_ground_truth)
+            baseline_regime_p95 = calculate_percentile_error(regime_baseline_preds, regime_ground_truth, 95)
+            baseline_regime_max = baseline_regime_errors.max()
+            baseline_regime_cat_rate = np.sum(baseline_regime_errors > cat_thresh) / len(baseline_regime_errors) * 100
+
+            # Calculate metrics for NN
+            nn_regime_errors = calculate_error(regime_nn_preds, regime_ground_truth)
+            nn_regime_rmse = calculate_rmse(regime_nn_preds, regime_ground_truth)
+            nn_regime_p95 = calculate_percentile_error(regime_nn_preds, regime_ground_truth, 95)
+            nn_regime_max = nn_regime_errors.max()
+            nn_regime_cat_rate = np.sum(nn_regime_errors > cat_thresh) / len(nn_regime_errors) * 100
+
+            # Print baseline
+            print(f"{'Baseline':<12} {regime_name:<8} {baseline_regime_rmse:<8.3f} {baseline_regime_p95:<8.3f} {baseline_regime_max:<8.3f} {baseline_regime_cat_rate:<8.1f}")
+            # Print NN
+            print(f"{'NN':<12} {regime_name:<8} {nn_regime_rmse:<8.3f} {nn_regime_p95:<8.3f} {nn_regime_max:<8.3f} {nn_regime_cat_rate:<8.1f}")
+        else:
+            print(f"{'Baseline':<12} {regime_name:<8} {'N/A':<8} {'N/A':<8} {'N/A':<8} {'N/A':<8}")
+            print(f"{'NN':<12} {regime_name:<8} {'N/A':<8} {'N/A':<8} {'N/A':<8} {'N/A':<8}")
 
     print("\n" + "=" * 70)
     print("RESULTS SUMMARY")
