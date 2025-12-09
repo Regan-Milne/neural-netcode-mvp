@@ -1,5 +1,17 @@
 # Neural Netcode: Robust Position Prediction for Multiplayer Games
 
+> **📌 Current Status (v0.1 – Early Research)**
+>
+> This is an **active research project** demonstrating that neural networks can reduce worst-case prediction errors in multiplayer games. The NN achieves **8-15% improvement in P95/max error** over classical constant-velocity extrapolation under realistic network conditions (160ms latency, jitter, packet loss).
+>
+> **What works:** Live demo with moving background grid, regime-stratified analysis, poor-network specialist model
+> **What's next:** Real human movement data, Unity integration, production optimization
+> **Current limitation:** Trained on synthetic physics, not real player behavior
+>
+> See [PROJECT_STATUS.md](PROJECT_STATUS.md) for detailed progress and roadmap.
+
+---
+
 ## What This Project Is
 
 - **A learned replacement for the dead-reckoning prediction function** inside client-side netcode
