@@ -11,7 +11,7 @@ from sim.client_nn import NeuralNetClient
 from sim.utils import calculate_error, print_error_stats
 
 
-def visualize_predictions(network_preset='average', max_ticks=1000, render_prediction_offset_ms=125):
+def visualize_predictions(network_preset='average', max_ticks=1000, render_prediction_offset_ms=125, model_weights_path='model/weights.json'):
     """
     Visualize and compare baseline vs NN predictions.
     PREDICTS AHEAD into the future by render_prediction_offset_ms.
@@ -20,6 +20,7 @@ def visualize_predictions(network_preset='average', max_ticks=1000, render_predi
         network_preset: Network condition preset
         max_ticks: Maximum ticks to visualize
         render_prediction_offset_ms: How far ahead to predict (100-150ms)
+        model_weights_path: Path to model weights file
     """
     print(f"Visualizing predictions with {network_preset} network...")
     print(f"Render prediction offset: {render_prediction_offset_ms}ms ahead")
@@ -41,7 +42,7 @@ def visualize_predictions(network_preset='average', max_ticks=1000, render_predi
 
     # Create clients
     baseline_client = BaselineClient(tick_rate=server_data['tick_rate'])
-    nn_client = NeuralNetClient(tick_rate=server_data['tick_rate'])
+    nn_client = NeuralNetClient(model_weights_path=model_weights_path, tick_rate=server_data['tick_rate'])
 
     # Full dataset
     all_positions = [np.array(p) for p in server_data['positions']]
@@ -227,10 +228,21 @@ def visualize_all_conditions():
 
 
 if __name__ == "__main__":
-    import sys
+    import argparse
 
-    if len(sys.argv) > 1:
-        preset = sys.argv[1]
-        visualize_predictions(preset)
-    else:
-        visualize_predictions('average')
+    parser = argparse.ArgumentParser(description='Visualize and compare baseline vs NN predictions')
+    parser.add_argument('network_preset', type=str, nargs='?', default='average',
+                       choices=['good', 'average', 'poor'],
+                       help='Network condition preset')
+    parser.add_argument('--model-weights', type=str, default='model/weights.json',
+                       help='Path to model weights file (e.g., model/weights_poor.json)')
+    parser.add_argument('--max-ticks', type=int, default=1000,
+                       help='Maximum ticks to visualize')
+
+    args = parser.parse_args()
+
+    visualize_predictions(
+        network_preset=args.network_preset,
+        max_ticks=args.max_ticks,
+        model_weights_path=args.model_weights
+    )

@@ -13,13 +13,14 @@ from sim.client_nn import NeuralNetClient
 
 
 class LiveDemo:
-    def __init__(self, network_preset='average', window_size=800):
+    def __init__(self, network_preset='average', window_size=800, model_weights='model/weights.json'):
         """
         Initialize live demo.
 
         Args:
             network_preset: Network condition preset name
             window_size: Window size in pixels
+            model_weights: Path to model weights file
         """
         pygame.init()
 
@@ -42,7 +43,7 @@ class LiveDemo:
         self.setup_network(network_preset)
 
         self.baseline_client = BaselineClient(tick_rate=self.tick_rate)
-        self.nn_client = NeuralNetClient(tick_rate=self.tick_rate)
+        self.nn_client = NeuralNetClient(model_weights_path=model_weights, tick_rate=self.tick_rate)
 
         # Simulation state
         self.tick = 0
@@ -63,7 +64,10 @@ class LiveDemo:
         # Metrics tracking
         self.baseline_errors = []
         self.nn_errors = []
-        self.max_history = 100
+        self.max_history = 300  # Keep more history for better rolling stats
+
+        # Rolling window for real-time stats
+        self.rolling_window = 60  # Last 1 second at 60Hz
 
     def setup_network(self, preset_name):
         """Setup network simulator with given preset."""
@@ -81,28 +85,40 @@ class LiveDemo:
         print(f"  Jitter: {stats['jitter']}ms")
         print(f"  Packet loss: {stats['packet_loss']*100:.1f}%")
 
-    def world_to_screen(self, pos):
-        """Convert world position to screen coordinates."""
-        x = int(pos[0] * self.world_scale + self.world_offset)
-        y = int(pos[1] * self.world_scale + self.world_offset)
+    def world_to_screen(self, pos, camera_pos):
+        """Convert world position to screen coordinates, relative to camera."""
+        # Camera follows the truth position
+        relative_x = pos[0] - camera_pos[0]
+        relative_y = pos[1] - camera_pos[1]
+
+        x = int(relative_x * self.world_scale + self.world_offset)
+        y = int(relative_y * self.world_scale + self.world_offset)
         return (x, y)
 
-    def draw_grid(self):
-        """Draw background grid."""
+    def draw_grid(self, camera_pos):
+        """Draw background grid that moves with camera to show world motion."""
         grid_spacing = 1.0  # World units
         grid_pixels = int(grid_spacing * self.world_scale)
 
-        for i in range(-6, 7):
-            # Vertical lines
-            x = self.world_offset + i * grid_pixels
-            pygame.draw.line(self.screen, self.color_grid,
-                           (x, 0), (x, self.window_size), 1)
-            # Horizontal lines
-            y = self.world_offset + i * grid_pixels
-            pygame.draw.line(self.screen, self.color_grid,
-                           (0, y), (self.window_size, y), 1)
+        # Calculate grid offset based on camera position
+        camera_x_offset = int((camera_pos[0] % grid_spacing) * self.world_scale)
+        camera_y_offset = int((camera_pos[1] % grid_spacing) * self.world_scale)
 
-        # Draw center cross
+        # Draw vertical lines
+        for i in range(-7, 8):
+            x = self.world_offset + i * grid_pixels - camera_x_offset
+            if 0 <= x <= self.window_size:
+                pygame.draw.line(self.screen, self.color_grid,
+                               (x, 0), (x, self.window_size), 1)
+
+        # Draw horizontal lines
+        for i in range(-7, 8):
+            y = self.world_offset + i * grid_pixels - camera_y_offset
+            if 0 <= y <= self.window_size:
+                pygame.draw.line(self.screen, self.color_grid,
+                               (0, y), (self.window_size, y), 1)
+
+        # Draw center cross (always at screen center)
         pygame.draw.line(self.screen, (60, 60, 70),
                         (self.world_offset, 0),
                         (self.world_offset, self.window_size), 2)
@@ -128,24 +144,46 @@ class LiveDemo:
         self.draw_text_line("BLUE = Baseline", 4, self.color_baseline)
         self.draw_text_line("RED = Neural Net", 5, self.color_nn)
 
-        # Recent error stats
+        # Cumulative error stats
         if len(self.baseline_errors) > 10:
-            baseline_recent = np.array(self.baseline_errors[-50:])
-            nn_recent = np.array(self.nn_errors[-50:])
+            baseline_all = np.array(self.baseline_errors)
+            nn_all = np.array(self.nn_errors)
 
-            self.draw_text_line(f"Baseline Error: {baseline_recent.mean():.3f}", 7)
-            self.draw_text_line(f"NN Error: {nn_recent.mean():.3f}", 8)
-            self.draw_text_line(f"P95 Baseline: {np.percentile(baseline_recent, 95):.3f}", 9)
-            self.draw_text_line(f"P95 NN: {np.percentile(nn_recent, 95):.3f}", 10)
+            # Mean errors (cumulative)
+            baseline_mean = baseline_all.mean()
+            nn_mean = nn_all.mean()
+
+            # P95 errors (cumulative)
+            baseline_p95 = np.percentile(baseline_all, 95)
+            nn_p95 = np.percentile(nn_all, 95)
+
+            # Max errors (cumulative)
+            baseline_max = baseline_all.max()
+            nn_max = nn_all.max()
+
+            # Display with color coding (green if NN better, red if worse)
+            self.draw_text_line("=== CUMULATIVE STATS ===", 7, (180, 180, 180))
+
+            self.draw_text_line(f"Baseline Mean: {baseline_mean:.3f}", 8, self.color_baseline)
+            nn_mean_color = (100, 255, 100) if nn_mean < baseline_mean else self.color_nn
+            self.draw_text_line(f"NN Mean:       {nn_mean:.3f}", 9, nn_mean_color)
+
+            self.draw_text_line(f"Baseline P95:  {baseline_p95:.3f}", 11, self.color_baseline)
+            nn_p95_color = (100, 255, 100) if nn_p95 < baseline_p95 else self.color_nn
+            self.draw_text_line(f"NN P95:        {nn_p95:.3f}", 12, nn_p95_color)
+
+            self.draw_text_line(f"Baseline Max:  {baseline_max:.3f}", 14, self.color_baseline)
+            nn_max_color = (100, 255, 100) if nn_max < baseline_max else self.color_nn
+            self.draw_text_line(f"NN Max:        {nn_max:.3f}", 15, nn_max_color)
 
         # Controls
-        self.draw_text_line("Keys: 1=Good 2=Average 3=Poor Q=Quit", 12, (150, 150, 150))
+        self.draw_text_line("Keys: 1=Good 2=Average 3=Poor Q=Quit", 17, (150, 150, 150))
 
     def update_simulation(self):
         """Update server and network simulation."""
         # Generate server update
         input_vec = self.server.generate_input(self.tick)
-        self.server.update(input_vec)
+        self.server.update_physics(input_vec)
 
         # Send through network
         self.network.send_packet({
@@ -204,14 +242,17 @@ class LiveDemo:
         if truth is None:
             return
 
-        # Draw truth
-        truth_screen = self.world_to_screen(truth)
+        # Camera follows the ground truth
+        camera_pos = truth
+
+        # Draw truth (always centered since camera follows it)
+        truth_screen = self.world_to_screen(truth, camera_pos)
         pygame.draw.circle(self.screen, self.color_truth, truth_screen, 8)
         pygame.draw.circle(self.screen, (255, 255, 255), truth_screen, 8, 2)
 
         if baseline is not None:
             # Draw baseline
-            baseline_screen = self.world_to_screen(baseline)
+            baseline_screen = self.world_to_screen(baseline, camera_pos)
             pygame.draw.circle(self.screen, self.color_baseline, baseline_screen, 6)
 
             # Draw error line
@@ -220,7 +261,7 @@ class LiveDemo:
 
         if nn is not None:
             # Draw NN
-            nn_screen = self.world_to_screen(nn)
+            nn_screen = self.world_to_screen(nn, camera_pos)
             pygame.draw.circle(self.screen, self.color_nn, nn_screen, 6)
 
             # Draw error line
@@ -273,7 +314,10 @@ class LiveDemo:
 
             # Draw
             self.screen.fill(self.color_bg)
-            self.draw_grid()
+            if truth is not None:
+                self.draw_grid(truth)  # Pass camera position (truth)
+            else:
+                self.draw_grid(np.array([0.0, 0.0]))  # Default position
             self.draw_predictions(truth, baseline, nn)
             self.draw_ui()
 
@@ -322,12 +366,15 @@ def main():
                        help='Network condition preset')
     parser.add_argument('--window-size', type=int, default=800,
                        help='Window size in pixels')
+    parser.add_argument('--model-weights', type=str, default='model/weights.json',
+                       help='Path to model weights file (e.g., model/weights_poor.json)')
 
     args = parser.parse_args()
 
     demo = LiveDemo(
         network_preset=args.network_preset,
-        window_size=args.window_size
+        window_size=args.window_size,
+        model_weights=args.model_weights
     )
     demo.run()
 
